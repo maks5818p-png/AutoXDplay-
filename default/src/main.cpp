@@ -1,117 +1,111 @@
-{%- if comments -%}
-/**
- * Include the Geode headers.
- */
-{% endif -%}
 #include <Geode/Geode.hpp>
-{% if comments %}
-/**
- * Brings cocos2d and all Geode namespaces to the current scope.
- */
-{%- endif %}
+#include <Geode/modify/PlayLayer.hpp>
+#include <Geode/utils/web.hpp>
+
 using namespace geode::prelude;
-{% if comments %}
-/**
- * `$modify` lets you extend and modify GD's classes.
- * To hook a function in Geode, simply $modify the class
- * and write a new function definition with the signature of
- * the function you want to hook.
- *
- * Here we use the overloaded `$modify` macro to set our own class name,
- * so that we can use it for button callbacks.
- *
- * Notice the header being included, you *must* include the header for
- * the class you are modifying, or you will get a compile error.
- *
- * Another way you could do this is like this:
- *
- * struct MyMenuLayer : Modify<MyMenuLayer, MenuLayer> {};
- */
-{%- endif %}
-#include <Geode/modify/MenuLayer.hpp>
-class $modify(MyMenuLayer, MenuLayer) {
-{%- if comments %}
-	/**
-	 * Typically classes in GD are initialized using the `init` function, (though not always!),
-	 * so here we use it to add our own button to the bottom menu.
-	 *
-	 * Note that for all hooks, your signature has to *match exactly*,
-	 * `void init()` would not place a hook!
-	*/
-{%- endif %}
-	bool init() {
-{%- if comments %}
-		/**
-		 * We call the original init function so that the
-		 * original class is properly initialized.
-		 */
-{%- endif %}
-		if (!MenuLayer::init()) {
-			return false;
-		}
-{% if comments %}
-		/**
-		 * You can use methods from the `geode::log` namespace to log messages to the console,
-		 * being useful for debugging and such. See this page for more info about logging:
-		 * https://docs.geode-sdk.org/tutorials/logging
-		*/
-{%- endif %}
-		log::debug("Hello from my MenuLayer::init hook! This layer has {} children.", this->getChildrenCount());
-{% if comments %}
-		/**
-		 * See this page for more info about buttons
-		 * https://docs.geode-sdk.org/tutorials/buttons
-		*/
-{%- endif %}
-		auto myButton = CCMenuItemSpriteExtra::create(
-			CCSprite::createWithSpriteFrameName("GJ_likeBtn_001.png"),
-			this,
-{%- if comments %}
-			/**
-			 * Here we use the name we set earlier for our modify class.
-			*/
-{%- endif %}
-			menu_selector(MyMenuLayer::onMyButton)
-		);
-{% if comments %}
-		/**
-		 * Here we access the `bottom-menu` node by its ID, and add our button to it.
-		 * Node IDs are a Geode feature, see this page for more info about it:
-		 * https://docs.geode-sdk.org/tutorials/nodetree
-		*/
-{%- endif %}
-		auto menu = this->getChildByID("bottom-menu");
-		menu->addChild(myButton);
-{% if comments %}
-		/**
-		 * The `_spr` string literal operator just prefixes the string with
-		 * your mod id followed by a slash. This is good practice for setting your own node ids.
-		*/
-{%- endif %}
-		myButton->setID("my-button"_spr);
-{% if comments %}
-		/**
-		 * We update the layout of the menu to ensure that our button is properly placed.
-		 * This is yet another Geode feature, see this page for more info about it:
-		 * https://docs.geode-sdk.org/tutorials/layouts
-		*/
-{%- endif %}
-		menu->updateLayout();
-{% if comments %}
-		/**
-		 * We return `true` to indicate that the class was properly initialized.
-		 */
-{%- endif %}
-		return true;
-	}
-{% if comments %}
-	/**
-	 * This is the callback function for the button we created earlier.
-	 * The signature for button callbacks must always be the same,
-	 * return type `void` and taking a `CCObject*`.
-	*/
-{%- endif %}
-	void onMyButton(CCObject*) {
-		FLAlertLayer::create("Geode", "Hello from my custom mod!", "OK")->show();
-	}
+
+class $modify(AutoPlayLayer, PlayLayer) {
+    struct Fields {
+        bool m_autoPlay = false;
+        ButtonSprite* m_btnSprite = nullptr;
+        TaskHolder<web::WebResponse> m_webListener;
+        std::string m_remoteData = "";
+    };
+
+    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) {
+            return false;
+        }
+
+        // Create the "Auto play" button in the bottom-left corner
+        m_fields->m_btnSprite = ButtonSprite::create(
+            "Auto play",
+            "goldFont.fnt",
+            "GJ_button_04.png",
+            0.6f
+        );
+        m_fields->m_btnSprite->setScale(0.65f);
+
+        auto btn = CCMenuItemSpriteExtra::create(
+            m_fields->m_btnSprite,
+            this,
+            menu_selector(AutoPlayLayer::onToggleAutoPlay)
+        );
+
+        auto menu = CCMenu::create();
+        menu->setID("auto-play-menu"_spr);
+        menu->setPosition({ 55.f, 25.f });
+        menu->addChild(btn);
+
+        if (m_uiLayer) {
+            m_uiLayer->addChild(menu, 100);
+        } else {
+            this->addChild(menu, 100);
+        }
+
+        return true;
+    }
+
+    void fetchFromHttps(std::string const& url) {
+        auto req = web::WebRequest();
+        req.userAgent("GeodeAutoPlayMod/1.0");
+
+        m_fields->m_webListener.spawn(
+            req.get(url),
+            [this](web::WebResponse res) {
+                if (res.ok()) {
+                    m_fields->m_remoteData = res.string().unwrapOr("");
+                    log::info("Loaded HTTPS data: {}", m_fields->m_remoteData);
+                } else {
+                    log::warn("HTTPS request failed with code: {}", res.code());
+                }
+            }
+        );
+    }
+
+    void onToggleAutoPlay(CCObject*) {
+        m_fields->m_autoPlay = !m_fields->m_autoPlay;
+
+        if (m_fields->m_autoPlay) {
+            m_fields->m_btnSprite->setColor({ 100, 255, 100 }); // Green when ON
+
+            std::string myUrl = "https://github.io";
+            this->fetchFromHttps(myUrl);
+        } else {
+            m_fields->m_btnSprite->setColor({ 255, 255, 255 }); // White when OFF
+            this->releaseButton(PlayerButton::Jump);
+        }
+    }
+
+    void postUpdate(float dt) {
+        PlayLayer::postUpdate(dt);
+
+        if (!m_fields->m_autoPlay || !m_player1 || m_player1->m_isDead) {
+            return;
+        }
+
+        // Basic Cube hazard lookahead auto-play
+        bool hazardAhead = false;
+        CCPoint playerPos = m_player1->getPosition();
+
+        for (auto* obj : CCArrayExt<GameObject*>(m_objects)) {
+            if (!obj) continue;
+
+            if (obj->m_objectType == GameObjectType::Hazard) {
+                float dx = obj->getPositionX() - playerPos.x;
+                float dy = std::abs(obj->getPositionY() - playerPos.y);
+
+                if (dx > 30.f && dx < 95.f && dy < 35.f) {
+                    hazardAhead = true;
+                    break;
+                }
+            }
+        }
+
+        if (hazardAhead && m_player1->m_isOnGround) {
+            this->pushButton(PlayerButton::Jump);
+        } else if (!hazardAhead) {
+            this->releaseButton(PlayerButton::Jump);
+        }
+    }
 };
